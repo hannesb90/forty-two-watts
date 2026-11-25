@@ -66,6 +66,8 @@ type house struct {
 	w      *fakeWriter
 
 	meterStale bool
+	// unchecked takes the candidate's forecast away.
+	unchecked bool
 }
 
 // A bathroom floor the size of the one that built this: 0.6 kW, coasting
@@ -91,14 +93,29 @@ func newHouse() *house {
 	return h
 }
 
+// candidate is a candidate twin that agrees with the house: the same time
+// constant and capacity, no lagged effect.
+func (h *house) candidate() thermaltwin.CandidateStatus {
+	if h.unchecked {
+		return thermaltwin.CandidateStatus{Status: h.status}
+	}
+	lag := thermaltwin.NewLagged("wiser_7/room_temp_c")
+	lag.Theta[0], lag.Theta[1], lag.Theta[2] = 0.1, 2.5, 0
+	lag.History = make([]float64, 6)
+	score := thermaltwin.LaggedScore{Evaluations: 100, MAEK: 0.1, TwinMAEK: 0.4, PersistenceMAEK: 0.8}
+	lag.All, lag.AfterOff = score, score
+	return thermaltwin.CandidateStatus{Status: h.status, Forecast: lag.Forecast(h.now.Truncate(thermaltwin.Window))}
+}
+
 func (h *house) service() *Service {
 	return New(Inputs{
 		Config: func() *config.Heat { return h.cfg },
 		Twins: func() []thermaltwin.ZoneStatus {
 			return []thermaltwin.ZoneStatus{{
-				Zone:   thermaltwin.Zone{Key: "wiser_7/floor_temp_c"},
-				Status: h.status,
-				Params: thermaltwin.Params{TauH: fp(10), CapacityKWhPerK: fp(0.4)},
+				Zone:      thermaltwin.Zone{Key: "wiser_7/floor_temp_c"},
+				Status:    h.status,
+				Candidate: h.candidate(),
+				Params:    thermaltwin.Params{TauH: fp(10), CapacityKWhPerK: fp(0.4)},
 			}}
 		},
 		Latest: func(driver, metric string) (float64, time.Time, bool) {
@@ -353,7 +370,7 @@ func heatPumpHouse(h *house, outdoor bool) *Service {
 	h.floor = 21
 	s := h.service()
 	s.in.Twins = func() []thermaltwin.ZoneStatus {
-		return []thermaltwin.ZoneStatus{{Zone: thermaltwin.Zone{Key: "wiser_7/floor_temp_c"}, Status: h.status,
+		return []thermaltwin.ZoneStatus{{Zone: thermaltwin.Zone{Key: "wiser_7/floor_temp_c"}, Status: h.status, Candidate: h.candidate(),
 			Params: thermaltwin.Params{TauH: fp(60), CapacityKWhPerK: fp(5)}}}
 	}
 	if outdoor {
@@ -401,5 +418,19 @@ func TestCurveOffsetIsPlannedOnlyWithItsEffect(t *testing.T) {
 		if sl.Value < -5 || sl.Value > 5 {
 			t.Fatalf("offset %v outside the declared range", sl.Value)
 		}
+	}
+}
+
+// The twin that plans does not decide alone: without the candidate's trust
+// and its check of this very plan, nothing is written.
+func TestUncheckedPlanIsNotWritten(t *testing.T) {
+	h := newHouse()
+	h.now = time.Date(2026, 11, 17, 15, 0, 0, 0, time.Local)
+	h.floor = 22
+	h.unchecked = true
+	s := h.service()
+	s.Tick(context.Background())
+	if z := s.Snapshot().Zones[0]; len(h.w.sent) != 0 || !strings.Contains(z.Write, "not checked") {
+		t.Errorf("write %q, sent %v", z.Write, h.w.sent)
 	}
 }
