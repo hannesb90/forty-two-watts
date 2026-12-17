@@ -251,6 +251,43 @@ func (l *learner) share(blockOnly bool) (share, mae float64, n int) {
 	return e / p, e / float64(n), n
 }
 
+// band is where four outcomes in five landed around a guess: from the misses
+// of the latest two weeks, how far below and above the guess the outcome
+// fell at the 90th and the 10th percentile. hit is how many of the latest
+// week's outcomes fell inside the band the weeks before it would have drawn,
+// so a band that is too narrow shows it. ok is false with too few misses.
+func (l *learner) band() (below, above, hit float64, ok bool) {
+	sc := l.scores
+	if len(sc) > 2*weekEvals {
+		sc = sc[len(sc)-2*weekEvals:]
+	}
+	if len(sc) < minEvals {
+		return 0, 0, 0, false
+	}
+	pct := func(s []scored) (lo, hi float64) {
+		e := make([]float64, len(s))
+		for k, x := range s {
+			e[k] = x.e
+		}
+		sort.Float64s(e)
+		return quantile(e, .1), quantile(e, .9)
+	}
+	lo, hi := pct(sc)
+	below, above, hit = hi, -lo, math.NaN()
+	if all := l.scores; len(all) >= weekEvals+minEvals {
+		week, before := all[len(all)-weekEvals:], all[max(0, len(all)-3*weekEvals):len(all)-weekEvals]
+		blo, bhi := pct(before)
+		in := 0
+		for _, x := range week {
+			if x.e >= blo && x.e <= bhi {
+				in++
+			}
+		}
+		hit = float64(in) / float64(len(week))
+	}
+	return below, above, hit, true
+}
+
 func (l *learner) warmMiss(limit float64) float64 {
 	sc := l.scores
 	if len(sc) > weekEvals {

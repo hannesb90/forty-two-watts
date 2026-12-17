@@ -112,6 +112,31 @@ func TestLearnsOwnHeat(t *testing.T) {
 	}
 }
 
+func TestBandHoldsMostOutcomes(t *testing.T) {
+	m := newModel(Spec{Floors: []Floor{{Driver: "b", Name: "Bath", KW: .6}}})
+	m.update(synthetic(96*16), Outlook{})
+	for _, z := range m.zones() {
+		for _, v := range []Variant{z.Twin, z.Challenger} {
+			if v.Ahead == nil || v.Band == nil {
+				t.Fatalf("%s: no guess or band", z.ID)
+			}
+			if lo, hi := v.Band[0], v.Band[1]; lo > *v.Ahead || hi < *v.Ahead || hi-lo > 3 {
+				t.Fatalf("%s: band %.2f..%.2f around %.2f", z.ID, lo, hi, *v.Ahead)
+			}
+			if v.BandHit == nil || *v.BandHit < .6 || *v.BandHit > 1 {
+				t.Fatalf("%s: band hit %v", z.ID, v.BandHit)
+			}
+		}
+	}
+}
+
+func TestBandWaitsForMisses(t *testing.T) {
+	var l learner
+	if _, _, _, ok := l.band(); ok {
+		t.Fatal("a band from no misses")
+	}
+}
+
 func TestNeverLooksAhead(t *testing.T) {
 	spec := Spec{Floors: []Floor{{Driver: "b", Name: "Bath"}}}
 	rows := synthetic(96 * 12)

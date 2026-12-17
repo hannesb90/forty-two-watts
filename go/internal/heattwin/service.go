@@ -415,6 +415,11 @@ type Variant struct {
 	// blocked its first three hours.
 	Ahead *float64 `json:"ahead,omitempty"`
 	Off   *float64 `json:"off,omitempty"`
+	// Band holds four outcomes in five around Ahead, as wide as the latest
+	// two weeks' misses. BandHit is the share of the latest week that fell
+	// inside the band drawn the weeks before; near 0.8 when the band is fair.
+	Band    *[2]float64 `json:"band,omitempty"`
+	BandHit *float64    `json:"band_hit,omitempty"`
 }
 
 // Zone is one thing the model guesses.
@@ -445,6 +450,16 @@ func (m *Model) zones() []Zone {
 			*to = Variant{Status: p.status(v), ErrorShare: share, MAE: mae, Evaluations: n}
 			if p.nowOK {
 				to.Ahead, to.Off = p.guess[v][0], p.guess[v][1]
+			}
+			if below, above, hit, ok := p.l[v].band(); ok && to.Ahead != nil {
+				lo, hi := *to.Ahead-below, *to.Ahead+above
+				if p.kind == kindPower {
+					lo, hi = max(0, lo), max(0, hi)
+				}
+				to.Band = &[2]float64{lo, hi}
+				if !math.IsNaN(hit) {
+					to.BandHit = &hit
+				}
 			}
 		}
 		out = append(out, z)
